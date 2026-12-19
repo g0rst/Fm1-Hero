@@ -43,8 +43,8 @@ static const uint8_t P_INIT[NP] = {
     0, 0, 0,
     127, 0, 64, F_LP,
     100, 0,
-    0, 64, 127, 24,
-    0, 60, 0, 30,
+    8, 64, 127, 48,                             /* Start 1 ms, Ende 20 ms: kein Knacken */
+    0, 60, 0, 40,
     60, 0, L_PITCH, 0,
     0, 0, 60, 50,
     0,
@@ -56,18 +56,20 @@ typedef uint8_t patch_t[NP];
 #define SIN_N 512
 static float SIN_T[SIN_N + 1];
 
-static float ex2(float x)                       /* 2^x, auf etwa 1e-4 */
+static float ex2(float x)                       /* 2^x: auf die nächste ganze Zahl gerundet, der Rest (-0,5..0,5) als
+                                                 * Reihe. Genau auch knapp unter 0: davon leben die langen Hüllkurven
+                                                 * (ein Faktor 0,99993 pro Sample darf nicht 0,9992 werden). */
 {
     union { float f; uint32_t u; } v;
     int i;
     float f, p;
     if (x < -60.0f) x = -60.0f;
     if (x > 60.0f) x = 60.0f;
-    i = (int)(x + 128.0f) - 128;
+    i = (int)(x + 128.5f) - 128;
     f = x - (float)i;
-    p = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * 0.0096181f)));
+    p = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * (0.0096181f + f * 0.0013334f))));
     v.f = p;
-    v.u += (uint32_t)(i << 23);
+    v.u = (uint32_t)((int32_t)v.u + i * (1 << 23));
     return v.f;
 }
 static float sin1(float t)                      /* sin(2 pi t) */
@@ -395,8 +397,9 @@ static void syn_on(int v, int note, int vel) { ev_push(EV_ON, (uint32_t)v, (uint
 static void syn_off(int v) { ev_push(EV_OFF, (uint32_t)v, 0, 0); }
 static void syn_alloff(void) { ev_push(EV_ALLOFF, 0, 0, 0); }
 
-/* Geräusche der Oberfläche: Klopfen des Spechts, Piep, Sterne, Telefon */
-enum { SFX_TOK, SFX_BLIP, SFX_BLOP, SFX_STAR, SFX_RING, SFX_BAD, SFX_NOTE };
+/* Geräusche der Oberfläche: freundlich und weich, damit ein Kind gern drückt. Kurze Melodien daraus spielt game.inc
+ * (jingle). Alle über dieselbe Stimme: ein neues Geräusch ersetzt das alte. */
+enum { SFX_TOK, SFX_BLIP, SFX_BLOP, SFX_STAR, SFX_RING, SFX_BAD, SFX_NOTE, SFX_POP, SFX_PLUCK, NSFX };
 static void sfx(int kind, int note) { ev_push(EV_SFX, (uint32_t)kind, (uint32_t)note & 127u, 100); }
 static void sfx_set(int kind)
 {
@@ -405,18 +408,28 @@ static void sfx_set(int kind)
     for (i = 0; i < NP; i++) p[i] = P_INIT[i];
     p[P_S1] = 0;
     switch (kind) {
-    case SFX_TOK:                               /* Holz: kurzer Sinus, der fällt, und ein Hauch Rauschen */
-        p[P_W1] = W_TRI; p[P_PITCH] = 82; p[P_A2] = 0; p[P_D2] = 14; p[P_S2] = 0;
-        p[P_W2] = W_NOISE; p[P_MIX2] = 50; p[P_CUT] = 100; p[P_D1] = 22; p[P_R1] = 20; p[P_VOL] = 92; break;
-    case SFX_BLIP: p[P_W1] = W_SQR; p[P_D1] = 30; p[P_R1] = 20; p[P_VOL] = 60; p[P_CUT] = 90; break;
-    case SFX_BLOP: p[P_W1] = W_SIN; p[P_PITCH] = 52; p[P_D2] = 40; p[P_S2] = 0; p[P_D1] = 40; p[P_R1] = 30; p[P_VOL] = 80; break;
-    case SFX_STAR: p[P_W1] = W_SQR; p[P_PW] = 80; p[P_D1] = 66; p[P_R1] = 60; p[P_VOL] = 70; p[P_CUT] = 100;
-                   p[P_ECHO] = 50; break;
-    case SFX_RING: p[P_W1] = W_SQR; p[P_S1] = 127; p[P_D1] = 80; p[P_R1] = 10; p[P_VOL] = 52; p[P_CUT] = 80;
-                   p[P_LTGT] = L_VOL; p[P_LDEP] = 127; p[P_LWAVE] = 1; p[P_LRATE] = 104; break;
-    case SFX_BAD: p[P_W1] = W_SAW; p[P_PITCH] = 40; p[P_D2] = 70; p[P_S2] = 0; p[P_D1] = 70; p[P_R1] = 30;
-                  p[P_VOL] = 60; p[P_CUT] = 60; break;
-    default: p[P_W1] = W_TRI; p[P_D1] = 70; p[P_R1] = 50; p[P_VOL] = 80; break;
+    case SFX_TOK:                               /* Holzklopfen des Spechts: kurzer Sinus, der fällt, ein Hauch Rauschen */
+        p[P_W1] = W_SIN; p[P_PITCH] = 76; p[P_A2] = 0; p[P_D2] = 40; p[P_S2] = 0;
+        p[P_W2] = W_NOISE; p[P_MIX2] = 22; p[P_CUT] = 104; p[P_D1] = 56; p[P_R1] = 50; p[P_VOL] = 66; break;
+    case SFX_BLIP:                              /* Blättern: ein weiches Zupfen */
+        p[P_W1] = W_TRI; p[P_D1] = 64; p[P_R1] = 56; p[P_VOL] = 58; break;
+    case SFX_BLOP:                              /* bestätigen: ein Tropfen, der nach oben springt */
+        p[P_W1] = W_SIN; p[P_PITCH] = 50; p[P_D2] = 58; p[P_S2] = 0; p[P_D1] = 72; p[P_R1] = 60; p[P_VOL] = 82; break;
+    case SFX_STAR:                              /* Stern: ein Glöckchen (FM, Verhältnis 4) mit kleinem Echo */
+        p[P_W1] = W_SIN; p[P_FM] = 18; p[P_RATIO] = 5; p[P_FMENV] = 40; p[P_D2] = 70; p[P_S2] = 0;
+        p[P_D1] = 96; p[P_R1] = 92; p[P_VOL] = 76; p[P_ECHO] = 30; p[P_ETIME] = 40; p[P_EFB] = 40; break;
+    case SFX_RING:                              /* Telefon mit Klöppel: Glocke, die schnell zittert */
+        p[P_W1] = W_SIN; p[P_FM] = 30; p[P_RATIO] = 6; p[P_S1] = 127; p[P_R1] = 70; p[P_VOL] = 82;
+        p[P_LTGT] = L_VOL; p[P_LDEP] = 110; p[P_LWAVE] = 1; p[P_LRATE] = 112; break;
+    case SFX_BAD:                               /* nicht ganz: ein weiches Boing nach unten, nicht schimpfen */
+        p[P_W1] = W_TRI; p[P_PITCH] = 74; p[P_D2] = 78; p[P_S2] = 0; p[P_D1] = 80; p[P_R1] = 66; p[P_VOL] = 70;
+        p[P_LDEP] = 30; p[P_LRATE] = 100; break;
+    case SFX_POP:                               /* Sprechblase geht auf */
+        p[P_W1] = W_SIN; p[P_PITCH] = 44; p[P_D2] = 48; p[P_S2] = 0; p[P_D1] = 56; p[P_R1] = 50; p[P_VOL] = 60; break;
+    case SFX_PLUCK:                             /* Melodien der Erfolge: hell gezupft, etwas Hall */
+        p[P_W1] = W_SQR; p[P_PW] = 70; p[P_CUT] = 92; p[P_FENV] = 84; p[P_D2] = 66; p[P_S2] = 0;
+        p[P_D1] = 82; p[P_R1] = 74; p[P_VOL] = 66; p[P_HALL] = 40; break;
+    default: p[P_W1] = W_TRI; p[P_D1] = 76; p[P_R1] = 66; p[P_VOL] = 80; break;
     }
 }
 
@@ -531,6 +544,7 @@ static void fab_render_core(int32_t *lr, uint32_t n, uint32_t gain_q12)
             if (v->s1 == E_IDLE)
                 continue;
             y = v_tick(v);
+            if (k == V_SFX) y *= 2.2f;          /* die Geräusche der Oberfläche: gut hörbar, unter den Klängen */
             if (k == scope_v) {
                 scope_buf[scope_w & (SCOPE_N - 1)] = y;
                 scope_w = scope_w + 1;

@@ -81,6 +81,24 @@ Senden mit.
 | 10 FM-Zauber | FM | Frequenzmodulation, Verhältnisse, Glocken und E-Piano |
 | 11 Meisterprüfung | alle | Löwe, Münze, Meer, Rakete; danach Urkunde |
 
+## Bild und Klang
+
+- **Herr Vogl** steht in jeder Sprechblase groß neben dem Text: er atmet, blinzelt, bewegt beim Reden den Schnabel,
+  hüpft vor Freude und schaut traurig, wenn etwas noch nicht klappt. Die Blase geht mit einem „Plopp“ auf; ein
+  hüpfender Pfeil zeigt, dass es mit SEL weitergeht. Das Oszi darüber bleibt dabei frei.
+- **Belohnungen**: Sterne fallen nacheinander mit Funken und einem Glöckchen herein, bei drei Sternen regnet es
+  Konfetti und die Kundschaft hüpft. Neue Maschinen funkeln, erledigte Aufgaben auch. Minispiele zeigen ein
+  lachendes oder trauriges Gesicht statt „falsch“.
+- **Titel**: Sonne, ziehende Wolken, Noten aus dem Schornstein, Herr Vogl klopft an seinen Pfosten. Das Telefon
+  klingelt im Rhythmus (rrring … rrring) mit Wellen; was nicht geht, schüttelt kurz den Kopf.
+- **Geräusche**: weich und freundlich. Blättern zupft Töne einer Fünftonleiter, Erfolge spielen kleine Melodien
+  (Kapitel geschafft: eine Fanfare), „noch nicht“ ist ein sanftes Boing nach unten, kein Schimpfen. Jede Kundschaft
+  hat beim Sprechen ihre eigene Stimmlage.
+- **Klänge der Aufträge**: alle 33 überarbeitet, mit echten Ausklingzeiten (Glocke und Stimmgabel klingen
+  Sekunden lang, die große Trommel hat einen Schlag, das Martinshorn springt eine Quarte, die Münze macht „Pling“),
+  abgerundet mit Hall, Vibrato oder einem zweiten Schwinger, wo es passt. Was das Kind im Kapitel noch nicht kennt,
+  kommt fertig auf den Werktisch.
+
 ## Bedienung
 
 | | |

@@ -246,80 +246,130 @@ static void icon(const char *const *rows, int w, int h, int x, int y, int c)
             if (rows[j][i] == '#') px(x + i, y + j, c);
 }
 
-/* Herr Vogl, der Specht und Vorarbeiter: gelber Helm, roter Schopf, schwarz-weiß, großer Schnabel */
-static const char *const VOGL0[] = {
-    ".....aaaaa......",
-    "...aaaaaaaaa....",
-    "..aaa7aaaaaaa...",
-    "..aaaaaaaaaaa...",
-    ".99999999999999.",
-    "..8888888888....",
-    "..877777777.....",
-    "..87700777......",
-    "..87700777aaaa..",
-    "..8777777999999.",
-    "..087777........",
-    ".0008777........",
-    ".00007777.......",
-    "000007777.......",
-    "0000777777......",
-    "0000777777......",
-    ".000777777......",
-    ".0000777777.....",
-    "..00007777......",
-    "...0000000......",
-    "....9...9.......",
-    "...99..99.......",
+/* Herr Vogl, der Specht und Vorarbeiter: gelber Helm, roter Schopf, großes Auge, gepunkteter Flügel, Schwanzfedern.
+ * Fünf Gesichter: normal, sprechen, blinzeln, freuen, traurig. Meist doppelt so groß gezeichnet (spr2). */
+static const char *const VOGL0[] = {  /* normal */
+    "................",
+    "......aaaa......",
+    "....aaaaaaaa....",
+    "...aa7aaaaaaa...",
+    "...aaaaaaaaaa...",
+    "..999999999999..",
+    "...887777777....",
+    "..8877777777....",
+    "..8777770077....",
+    "..87777700779999",
+    "..8877777779999.",
+    "...8e77777777...",
+    "...00777777.....",
+    "..0707777770....",
+    ".00007777770....",
+    ".070777777770...",
+    ".000077777770...",
+    "..07077777770...",
+    ".000007777700...",
+    "00..00000000....",
+    ".....9...9......",
+    "....99..99......",
 };
-static const char *const VOGL1[] = {               /* Schnabel offen: er spricht */
-    ".....aaaaa......",
-    "...aaaaaaaaa....",
-    "..aaa7aaaaaaa...",
-    "..aaaaaaaaaaa...",
-    ".99999999999999.",
-    "..8888888888....",
-    "..877777777.....",
-    "..87700777aaa...",
-    "..87700777..aaa.",
-    "..8777777.......",
-    "..0877779999....",
-    ".000877.........",
-    ".00007777.......",
-    "000007777.......",
-    "0000777777......",
-    "0000777777......",
-    ".000777777......",
-    ".0000777777.....",
-    "..00007777......",
-    "...0000000......",
-    "....9...9.......",
-    "...99..99.......",
+static const char *const VOGL1[] = {  /* spricht: Schnabel offen */
+    "................",
+    "......aaaa......",
+    "....aaaaaaaa....",
+    "...aa7aaaaaaa...",
+    "...aaaaaaaaaa...",
+    "..999999999999..",
+    "...887777777....",
+    "..8877777777....",
+    "..8777770077....",
+    "..87777700779999",
+    "..887777777.....",
+    "...8e777777999..",
+    "...00777777.....",
+    "..0707777770....",
+    ".00007777770....",
+    ".070777777770...",
+    ".000077777770...",
+    "..07077777770...",
+    ".000007777700...",
+    "00..00000000....",
+    ".....9...9......",
+    "....99..99......",
 };
-static const char *const VOGL2[] = {               /* er freut sich: Augen zu, Flügel hoch */
-    ".....aaaaa......",
-    "...aaaaaaaaa....",
-    "..aaa7aaaaaaa...",
-    "..aaaaaaaaaaa...",
-    ".99999999999999.",
-    "..8888888888....",
-    "..877777777.....",
-    "..8700077777....",
-    "..87777777aaaa..",
-    "..8777777999999.",
-    "0.087777........",
-    "000087777.......",
-    ".00007777.......",
-    "..000777777.....",
-    "..00777777......",
-    "..00777777......",
-    ".000777777......",
-    ".0000777777.....",
-    "..00007777......",
-    "...0000000......",
-    "....9...9.......",
-    "...99..99.......",
+static const char *const VOGL2[] = {  /* blinzelt */
+    "................",
+    "......aaaa......",
+    "....aaaaaaaa....",
+    "...aa7aaaaaaa...",
+    "...aaaaaaaaaa...",
+    "..999999999999..",
+    "...887777777....",
+    "..8877777777....",
+    "..8777777777....",
+    "..87777770009999",
+    "..8877777779999.",
+    "...8e77777777...",
+    "...00777777.....",
+    "..0707777770....",
+    ".00007777770....",
+    ".070777777770...",
+    ".000077777770...",
+    "..07077777770...",
+    ".000007777700...",
+    "00..00000000....",
+    ".....9...9......",
+    "....99..99......",
 };
-static const sprite_t SPR_VOGL[3] = {{16, 22, VOGL0}, {16, 22, VOGL1}, {16, 22, VOGL2}};
+static const char *const VOGL3[] = {  /* freut sich: Augen zu, Flügel hoch */
+    "................",
+    "......aaaa......",
+    "....aaaaaaaa....",
+    "...aa7aaaaaaa...",
+    "...aaaaaaaaaa...",
+    "..999999999999..",
+    "...887777777....",
+    "..8877777777....",
+    "..8777777077....",
+    "..87777707079999",
+    ".08877777779999.",
+    "00.8e77777777...",
+    "0..00777777.....",
+    "..0707777770....",
+    ".00007777770....",
+    ".070777777770...",
+    ".000077777770...",
+    "..07077777770...",
+    ".000007777700...",
+    "00..00000000....",
+    ".....9...9......",
+    "....99..99......",
+};
+static const char *const VOGL4[] = {  /* traurig: Blick nach unten */
+    "................",
+    "......aaaa......",
+    "....aaaaaaaa....",
+    "...aa7aaaaaaa...",
+    "...aaaaaaaaaa...",
+    "..999999999999..",
+    "...887777777....",
+    "..8877770077....",
+    "..8777777777....",
+    "..8777777007999.",
+    "..8877777779999.",
+    "...8e777777..9..",
+    "...00777777.....",
+    "..0707777770....",
+    ".00007777770....",
+    ".070777777770...",
+    ".000077777770...",
+    "..07077777770...",
+    ".000007777700...",
+    "00..00000000....",
+    ".....9...9......",
+    "....99..99......",
+};
+enum { VG_IDLE, VG_TALK, VG_BLINK, VG_HAPPY, VG_SAD };
+static const sprite_t SPR_VOGL[5] = {{16, 22, VOGL0}, {16, 22, VOGL1}, {16, 22, VOGL2}, {16, 22, VOGL3}, {16, 22, VOGL4}};
 
 /* die Kundinnen und Kunden, 12 x 12 */
 static const char *const CL_TROMMEL[] = {
@@ -502,4 +552,70 @@ static void mini_wave(int w, int x, int y, int c)
         {"#........", "#...#####", "#...#....", "#...#....", "#####...."},   /* (LFO eckig/Zufall) */
     };
     icon(MW[w], 9, 5, x, y, c);
+}
+
+/* ------------------------------------------------------------------ Funkeln und Konfetti --- */
+/* kleine Teilchen, jedes Bild ein Schritt: Funken fliegen auf und fallen, Konfetti schwebt von oben */
+typedef struct { int16_t x, y, vx, vy; uint8_t c, life, kind; } part_t;   /* x, y in 1/16 Punkt */
+#define NPART 48
+static part_t PT[NPART];
+static const uint8_t PART_C[6] = {C_YEL, C_PNK, C_BLU, C_GRN, C_ORG, C_WHT};
+static uint32_t prnd = 0x2545F491u;
+static uint32_t prand(void) { prnd ^= prnd << 13; prnd ^= prnd >> 17; prnd ^= prnd << 5; return prnd; }
+static part_t *part_new(void)
+{
+    int i, best = 0;
+    for (i = 0; i < NPART; i++) { if (!PT[i].life) return &PT[i]; if (PT[i].life < PT[best].life) best = i; }
+    return &PT[best];
+}
+static void burst(int x, int y, int n)  /* Funken um einen Punkt */
+{
+    while (n-- > 0) {
+        part_t *p = part_new();
+        p->x = (int16_t)(x * 16); p->y = (int16_t)(y * 16);
+        p->vx = (int16_t)((int)(prand() % 41u) - 20); p->vy = (int16_t)(-10 - (int)(prand() % 26u));
+        p->c = PART_C[prand() % 6u]; p->life = (uint8_t)(22 + prand() % 14u); p->kind = 0;
+    }
+}
+static void confetti(int n)             /* Konfetti von oben */
+{
+    while (n-- > 0) {
+        part_t *p = part_new();
+        p->x = (int16_t)((prand() % 120u) * 16); p->y = (int16_t)(-(int)(prand() % 40u) * 16);
+        p->vx = 0; p->vy = (int16_t)(6 + prand() % 8u);
+        p->c = PART_C[prand() % 5u]; p->life = (uint8_t)(110 + prand() % 60u); p->kind = 1;
+    }
+}
+static void parts_draw(uint32_t fr)
+{
+    int i;
+    for (i = 0; i < NPART; i++) {
+        part_t *p = &PT[i];
+        int x, y;
+        if (!p->life) continue;
+        p->life--;
+        if (p->kind == 0) { p->vy += 2; p->x += p->vx; p->y += p->vy; }
+        else { p->x += (int16_t)(sin1((float)(fr + (uint32_t)i * 7u) * 0.05f) * 8.0f); p->y += p->vy; }
+        x = p->x / 16; y = p->y / 16;
+        if (y >= GH) { p->life = 0; continue; }
+        if (p->kind == 1) { if ((fr + (uint32_t)i) & 4u) rect(x, y, 2, 1, p->c); else rect(x, y, 1, 2, p->c); }
+        else if (p->life > 6 || (fr & 1u)) px(x, y, p->c);
+    }
+}
+static void parts_clear(void) { int i; for (i = 0; i < NPART; i++) PT[i].life = 0; }
+/* ein rundes Gesicht: lacht oder ist traurig (Minispiele) */
+static void face(int cx, int cy, int r, int happy)
+{
+    int x, y;
+    for (y = -r; y <= r; y++)
+        for (x = -r; x <= r; x++)
+            if (x * x + y * y <= r * r) px(cx + x, cy + y, (x * x + y * y > (r - 1) * (r - 1)) ? C_BRN : happy ? C_YEL : C_BLU);
+    rect(cx - r / 3 - 1, cy - r / 3, 2, 3, C_BLK);
+    rect(cx + r / 3, cy - r / 3, 2, 3, C_BLK);
+    for (x = -r / 2; x <= r / 2; x++) {
+        int d = (x * x * 3) / (r * 2);
+        px(cx + x, happy ? cy + r / 3 + 2 - d + 1 : cy + r / 2 + d - 1, C_BLK);
+    }
+    if (happy) { px(cx - r / 2 - 1, cy + 1, C_PNK); px(cx + r / 2 + 1, cy + 1, C_PNK); }
+    else { px(cx + r / 3 + 1, cy + 1, C_WHT); px(cx + r / 3 + 1, cy + 2, C_WHT); }   /* eine Träne */
 }

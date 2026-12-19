@@ -29,6 +29,8 @@ void fab_init(uint32_t seed)
     make_patch(bench, 0);
     V[V_BENCH].p = bench;
     G.held_note_key = -1;
+    parts_clear();
+    jg_p = 0;
     G.zoom_t = 3;                       /* 1,2 s */
     G.zoom_w = 1;                       /* zwei Schwingungen */
     G.held_step = -1;
@@ -64,6 +66,7 @@ void fab_input(uint32_t buttons, uint32_t keys, const int32_t enc[FAB_NE], uint3
     for (i = 0; i < FAB_NB; i++)
         if (G.bpress >> i & 1u) G.bdown_at[i] = now_ms;
     for (i = 0; i < FAB_NE; i++) G.enc[i] = enc[i];
+    jingle_tick();
     dev_skip();
     if (G.screen == SC_WORK) input_work();
     else if (G.screen == SC_LIVE) input_live();

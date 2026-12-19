@@ -51,6 +51,7 @@ static void check_text(const char *where, const char *t, int maxw)
     while (1) {
         int g = next_glyph(&s);
         if (g == 0 || g < 0) { if (w > maxw) FAIL("%s: Wort zu lang (%d) in \"%s\"", where, w, t); w = 0; if (g < 0) break; }
+        else if (g == '-' - 0x20) { w++; if (w > maxw) FAIL("%s: Wort zu lang (%d) in \"%s\"", where, w, t); w = 0; }   /* nach - darf umbrochen werden */
         else w++;
         if (g == '?' - 0x20 && *t && strchr(t, '?') == 0) FAIL("%s: unbekanntes Zeichen in \"%s\"", where, t);
     }
@@ -86,7 +87,12 @@ static void check_content(void)
             if (s[0] >= NP) FAIL("%s: Parameter %d", jb->who, s[0]);
             else {
                 if (s[1] > P_MAX[s[0]]) FAIL("%s: Wert %d > %d bei Parameter %d", jb->who, s[1], P_MAX[s[0]], s[0]);
-                if (PARAM_CH[s[0]] > jb->ch && s[0] != P_DRONE && !(s[0] == P_W1 && s[1] == W_CLICK))
+                /* Würze: Regler, die das Kind erst später kennt, dürfen den Klang abrunden (Hüllkurve, zweiter Schwinger,
+                 * Wackler, Echo, Hall); sie kommen fertig auf den Werktisch. Andere nicht. */
+                int spice = s[0] == P_A1 || s[0] == P_D1 || s[0] == P_S1 || s[0] == P_R1 || s[0] == P_W2 || s[0] == P_OCT2 ||
+                            s[0] == P_DET || s[0] == P_MIX2 || s[0] == P_LDEP || s[0] == P_LRATE || s[0] == P_LTGT ||
+                            s[0] == P_LWAVE || s[0] == P_ECHO || s[0] == P_ETIME || s[0] == P_EFB || s[0] == P_HALL;
+                if (PARAM_CH[s[0]] > jb->ch && !spice && s[0] != P_DRONE && !(s[0] == P_W1 && s[1] == W_CLICK))
                     FAIL("%s (Kapitel %d) braucht Regler %d aus Kapitel %d", jb->who, jb->ch, s[0], PARAM_CH[s[0]]);
             }
         }

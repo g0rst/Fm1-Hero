@@ -155,6 +155,9 @@ static struct {
     int track, live_fab, rec, held_step, step_edited;
     uint32_t home_t;
     char msg_a[24], msg_b[24];
+    uint32_t shake_t, dlg_open_t, conf_t;
+    uint8_t res_fx;                     /* welche Sterne schon gefunkelt haben */
+    int ringing;
     uint32_t msg_t;
     int confirm_home;
 } G;
@@ -197,9 +200,43 @@ static int knob_param(int m, int i)
     return MACH[m].k[i];
 }
 
+/* ------------------------------------------------------------------ Melodien --- */
+/* kurze Melodien aus den Geräuschen: Art, Note, Wartezeit davor in 10 ms */
+enum { JG_OK, JG_YAY, JG_FANFARE, JG_UNLOCK, JG_BAD, JG_HELLO, JG_STAR1, JG_STAR2, JG_STAR3, NJG };
+static const uint8_t JG_DATA[NJG][27] = {
+    {SFX_PLUCK, 79, 0, SFX_PLUCK, 84, 8, 0xFF},                                          /* geschafft: G-C */
+    {SFX_PLUCK, 72, 0, SFX_PLUCK, 76, 9, SFX_PLUCK, 79, 9, SFX_PLUCK, 84, 9, 0xFF},       /* juhu: C E G C */
+    {SFX_PLUCK, 72, 0, SFX_PLUCK, 72, 12, SFX_PLUCK, 72, 12, SFX_PLUCK, 76, 12, SFX_PLUCK, 79, 24,
+     SFX_PLUCK, 76, 12, SFX_PLUCK, 79, 12, SFX_STAR, 84, 12, 0xFF},                      /* Kapitel geschafft */
+    {SFX_STAR, 84, 0, SFX_STAR, 86, 6, SFX_STAR, 88, 6, SFX_STAR, 91, 6, SFX_STAR, 93, 6, SFX_STAR, 96, 6, 0xFF},
+    {SFX_BAD, 64, 0, SFX_BAD, 60, 18, 0xFF},                                             /* noch nicht: weich runter */
+    {SFX_BLOP, 76, 0, SFX_BLOP, 83, 10, 0xFF},                                           /* abnehmen: hallo! */
+    {SFX_STAR, 84, 40, 0xFF},
+    {SFX_STAR, 84, 40, SFX_STAR, 88, 40, 0xFF},
+    {SFX_STAR, 84, 40, SFX_STAR, 88, 40, SFX_STAR, 91, 40, SFX_PLUCK, 96, 30, 0xFF},     /* drei Sterne: mit Schluss */
+};
+static const uint8_t *jg_p;
+static uint32_t jg_t;
+static void jingle(int id) { jg_p = JG_DATA[id]; jg_t = G.now; }
+static void jingle_tick(void)
+{
+    while (jg_p && jg_p[0] != 0xFF && G.now - jg_t >= (uint32_t)jg_p[2] * 10u) {
+        jg_t += (uint32_t)jg_p[2] * 10u;
+        sfx(jg_p[0], jg_p[1]);
+        jg_p += 3;
+    }
+}
+/* Blättern: Töne einer Fünftonleiter, je nach Eintrag; klingt immer freundlich */
+static void blip(int i)
+{
+    static const uint8_t PENTA[5] = {0, 2, 4, 7, 9};
+    if (i < 0) i = 0;
+    sfx(SFX_BLIP, 76 + PENTA[i % 5] + 12 * ((i / 5) % 2));
+}
+
 /* ------------------------------------------------------------------ Dialog --- */
-#define LW 19
-#define NL 4
+#define LW 14                           /* Zeichen pro Zeile in der Sprechblase neben Herrn Vogl */
+#define NL 5
 /* bricht den Text ab s in Zeilen um: Anfang und Länge (Bytes) jeder Zeile; gibt den Anfang der nächsten Seite */
 static const char *wrap(const char *s, const char *ls[NL], int ll[NL], int *nlines)
 {
@@ -211,13 +248,20 @@ static const char *wrap(const char *s, const char *ls[NL], int ll[NL], int *nlin
         const char *q = s;
         while (*q && *q != '\n') {
             const char *w = q;
-            int gw;
+            int gw, sp = *q == ' ', add;
             while (*q == ' ') q++;
             w = q;
             gw = 0;
-            while (*q && *q != ' ' && *q != '\n') { const char *t = q; next_glyph(&t); q = t; gw++; }
-            if (g + (g ? 1 : 0) + gw > LW && g) { q = w; break; }
-            g += (g ? 1 : 0) + gw;
+            while (*q && *q != ' ' && *q != '\n') {   /* ein Wort; nach einem Bindestrich darf umbrochen werden */
+                const char *t = q;
+                int gl = next_glyph(&t);
+                q = t;
+                gw++;
+                if (gl == '-' - 0x20) break;
+            }
+            add = (g && sp ? 1 : 0) + gw;
+            if (g + add > LW && g) { q = w; break; }
+            g += add;
             best = q;
             if (g >= LW) break;
         }
@@ -234,6 +278,7 @@ static const char *wrap(const char *s, const char *ls[NL], int ll[NL], int *nlin
 }
 static void say(const char *t, int who, int pose)
 {
+    if (!G.dlg_on) { G.dlg_open_t = G.now; sfx(SFX_POP, 79); }   /* die Blase geht auf */
     G.dlg = t;
     G.dlg_page = t;
     G.dlg_on = 1;
@@ -262,7 +307,7 @@ static void dlg_input(void)
             if (G.dlg_who == 0 && (want / 3) != (G.dlg_shown / 3))
                 sfx(SFX_TOK, 84 + (int)(rnd() % 9u));
             else if (G.dlg_who > 0 && (want / 4) != (G.dlg_shown / 4))
-                sfx(SFX_BLIP, 70 + (int)(rnd() % 12u));
+                sfx(SFX_BLIP, 72 + (G.dlg_who * 5) % 12 + (int)(rnd() % 5u));   /* jede Kundschaft hat ihre Stimmlage */
             G.dlg_shown = want > G.dlg_total ? G.dlg_total : want;
         }
     }
@@ -276,17 +321,43 @@ static void dlg_input(void)
             G.dlg_fact = fact;
         } else {
             G.dlg_on = 0;
-            sfx(SFX_BLIP, 84);
+            sfx(SFX_BLIP, 79);
         }
     }
 }
+/* Sprechblase: unten, Herr Vogl (oder die Kundschaft) groß links, die Blase rechts daneben. Das Oszi darüber bleibt frei. */
 static void draw_dialog(int y)
 {
+    enum { BX = 34, BY = 74, BW = 86, BH = 46 };
     const char *ls[NL];
-    int ll[NL], n, i, left = G.dlg_shown;
+    int ll[NL], n, i, left = G.dlg_shown, bw;
     int bc = G.dlg_fact ? C_YEL : C_WHT;
-    hcut(y, GH - y);
-    round_box(1, y, 118, 36, bc, C_BLK);
+    uint32_t t = G.now - G.dlg_open_t;
+    (void)y;
+    hcut(BY - (G.dlg_fact ? 9 : 0), GH - BY + 9);
+    rect(0, BY, GW, GH - BY, C_NAVY);
+    /* Sprecher: atmet (1 Punkt auf und ab), blinzelt, spricht, freut sich mit einem Hüpfer */
+    if (G.dlg_who == 0) {
+        int pose = VG_IDLE, dy = (int)((G.fr / 18u) & 1u);
+        if (G.dlg_pose == 1) { pose = VG_HAPPY; dy = -(int)(fabsf_(sin1((float)G.fr * 0.035f)) * 4.0f); }
+        else if (G.dlg_pose == 3) pose = VG_SAD;
+        else if (G.dlg_shown < G.dlg_total) pose = (G.fr / 4u) & 1u ? VG_TALK : VG_IDLE;
+        else if (G.now % 2600u < 140u) pose = VG_BLINK;
+        spr2(&SPR_VOGL[pose], 1, BY + 2 + dy);
+    } else {
+        int dy = G.dlg_shown < G.dlg_total ? -(int)((G.fr / 5u) & 1u) : 0;   /* die Kundschaft wackelt beim Sprechen */
+        client_icon(G.dlg_who - 1, 4, BY + 12 + dy, 1);
+    }
+    /* die Blase geht auf: in 0,12 s von schmal zu breit */
+    bw = t < 120u ? 20 + (int)((BW - 20) * t / 120u) : BW;
+    round_box(BX, BY + 1, bw, BH - 1, bc, C_BLK);
+    px(BX - 1, BY + 18, bc); px(BX - 2, BY + 19, bc); px(BX - 3, BY + 20, C_BLK);   /* Zipfel zum Sprecher */
+    px(BX - 1, BY + 17, C_BLK); px(BX - 2, BY + 18, C_BLK); px(BX - 1, BY + 21, C_BLK); px(BX - 2, BY + 20, C_BLK);
+    if (G.dlg_fact) {
+        round_box(BX + 2, BY - 8, 78, 10, C_YEL, C_BLK);
+        text(BX + 5, BY - 6, "WUSSTEST DU?", C_BLK, 1);
+    }
+    if (t < 120u) return;
     wrap(G.dlg_page, ls, ll, &n);
     for (i = 0; i < n && left > 0; i++) {
         char buf[64];
@@ -299,22 +370,10 @@ static void draw_dialog(int y)
             left--;
         }
         buf[k] = 0;
-        text(4, y + 3 + i * 8, buf, C_BLK, 1);
+        text(BX + 2, BY + 4 + i * 8, buf, C_BLK, 1);
     }
-    /* Sprecher */
-    if (G.dlg_who == 0) {
-        int pose = G.dlg_pose == 1 ? 2 : (G.dlg_shown < G.dlg_total && (G.fr / 4) & 1) ? 1 : 0;
-        rect(8, y + 35, 4, 1, bc);
-        px(9, y + 36, bc); px(8, y + 36, C_BLK); px(11, y + 36, C_BLK);
-        spr(&SPR_VOGL[pose], 2, y + 37, 0);
-        if (G.dlg_fact) text(22, y + 44, "WUSSTEST DU'S?", C_YEL, 1);
-        else text(22, y + 44, "HERR VOGL", C_WHT, 1);
-    } else {
-        client_icon(G.dlg_who - 1, 3, y + 38, 0);
-        text(18, y + 41, JOBS[G.job].who, C_WHT, 1);
-    }
-    if (G.dlg_shown >= G.dlg_total && (G.fr / 15) & 1)
-        text(92, y + 52, "SEL" T_RIGHT, C_YEL, 1);
+    if (G.dlg_shown >= G.dlg_total)      /* weiter: ein hüpfender Pfeil, unten neben dem Sprecher */
+        text(26, BY + 36 + (int)((G.fr / 8u) & 1u) * 2, T_DOWN, C_YEL, 1);
 }
 
 /* ------------------------------------------------------------------ Lichter --- */
@@ -438,6 +497,7 @@ static int compare(const uint8_t *t, const uint8_t *b, int *worst)
 }
 static int param_mach(int p, int *knob);
 static void set_mach(int m);
+static void burst_mach(int m);
 static const char *const MACH_SHORT[NM];
 static const char *hint_for(int p)
 {
@@ -521,6 +581,7 @@ static void tgt_play(void)
 /* ------------------------------------------------------------------ Bildschirm wechseln --- */
 static void go(int sc)
 {
+    parts_clear();                      /* Funken und Konfetti gehören zum alten Bild */
     G.screen = sc;
     G.cur = 0;
     G.confirm_home = 0;
@@ -544,7 +605,7 @@ static void job_start(int j)
     G.call_phase = 0;
     G.call_t0 = G.now;
     go(SC_CALL);
-    sfx(SFX_RING, 88);
+    G.ringing = 0;
 }
 
 /* ------------------------------------------------------------------ Story --- */
@@ -575,9 +636,9 @@ static void story_next(void)
         G.op_t0 = G.now;
         switch (o->op) {
         case O_SAY: say(o->t, 0, 0); return;
-        case O_HAPPY: say(o->t, 0, 1); sfx(SFX_STAR, 84); return;
+        case O_HAPPY: say(o->t, 0, 1); jingle(JG_YAY); return;
         case O_FACT: say(o->t, 0, 0); G.dlg_fact = 1; return;
-        case O_UNLOCK: G.new_mach = o->a; G.new_t0 = G.now; G.mach = o->a; sfx(SFX_STAR, 79); break;
+        case O_UNLOCK: G.new_mach = o->a; G.new_t0 = G.now; G.mach = o->a; jingle(JG_UNLOCK); burst_mach(o->a); break;
         case O_SEL: set_mach(o->a); break;
         case O_SET: bench[o->a] = o->b; break;
         case O_RESET: make_patch(bench, 0); break;
@@ -600,6 +661,8 @@ static void story_next(void)
             seq_play = 0;
             bench[P_DRONE] = 0;
             go(G.ch == NCH && done < NCH ? SC_END : SC_MAP);
+            jingle(JG_FANFARE);
+            confetti(30);
             G.cur = G.ch < NCH ? G.ch : NCH - 1;
             return;
         }
@@ -732,8 +795,8 @@ static void play_keys(int voice)
             else { syn_off(voice); G.held_note_key = -1; }
         }
     }
-    if (G.bpress >> FAB_B_OCTUP & 1u && G.kb_oct < 2) { G.kb_oct++; sfx(SFX_BLIP, 84); }
-    if (G.bpress >> FAB_B_OCTDN & 1u && G.kb_oct > -2) { G.kb_oct--; sfx(SFX_BLIP, 72); }
+    if (G.bpress >> FAB_B_OCTUP & 1u && G.kb_oct < 2) { G.kb_oct++; sfx(SFX_BLOP, 84); }
+    if (G.bpress >> FAB_B_OCTDN & 1u && G.kb_oct > -2) { G.kb_oct--; sfx(SFX_BLOP, 72); }
 }
 /* das passende Bild zur Maschine: Klangfarbe als WELLE, Lautstärke und Bewegung als ZEIT */
 static int auto_view(int m)
@@ -760,7 +823,7 @@ static void zoom_input(void)
     if (G.view) { int z = G.zoom_t + (d > 0 ? -1 : 1); G.zoom_t = (uint8_t)(z < 0 ? 0 : z > 5 ? 5 : z); }
     else { int z = G.zoom_w + (d > 0 ? -1 : 1); G.zoom_w = (uint8_t)(z < 0 ? 0 : z > 3 ? 3 : z); }
     G.live_until = 0;
-    sfx(SFX_BLIP, 70 + (G.view ? G.zoom_t : G.zoom_w) * 4);
+    blip(G.view ? 5 - G.zoom_t : G.zoom_w);
 }
 static void select_mach(int dir)
 {
@@ -770,7 +833,7 @@ static void select_mach(int dir)
     for (i = 0; i < n; i++) if (list[i] == G.mach) idx = i;
     idx = (idx + dir + n * 4) % n;
     set_mach(list[idx]);
-    sfx(SFX_BLIP, 76 + idx * 2);
+    blip(idx);
 }
 static void fabrik_input(int voice)
 {
@@ -780,10 +843,10 @@ static void fabrik_input(int voice)
     if (G.bpress >> FAB_B_EDIT & 1u) select_mach(1);
     if (G.bpress >> FAB_B_ENV & 1u && mach_ok(M_ENV1)) {
         set_mach(G.mach == M_ENV1 && mach_ok(M_ENV2) ? M_ENV2 : M_ENV1);
-        sfx(SFX_BLIP, 80);
+        blip(2);
     }
-    if (G.bpress >> FAB_B_LFO & 1u && mach_ok(M_LFO)) { set_mach(M_LFO); sfx(SFX_BLIP, 80); }
-    if (G.bpress >> FAB_B_FX & 1u && mach_ok(M_FX)) { set_mach(M_FX); sfx(SFX_BLIP, 80); }
+    if (G.bpress >> FAB_B_LFO & 1u && mach_ok(M_LFO)) { set_mach(M_LFO); blip(3); }
+    if (G.bpress >> FAB_B_FX & 1u && mach_ok(M_FX)) { set_mach(M_FX); blip(4); }
     for (i = 0; i < 4; i++) {
         int prm = knob_param(G.mach, i);
         if (prm >= 0 && param_ok(prm)) turn(p, prm, G.enc[FAB_E_K1 + i]);
@@ -866,6 +929,8 @@ static void draw_knobs(const uint8_t *p, int y)
     }
 }
 /* die Maschinen als eine Leiste: die Kette des Klangs (Strom bis Lautsprecher), dann die Steuer-Maschinen */
+static int mach_x[NM], mach_y[NM];
+static void burst_mach(int m) { burst(mach_x[m] ? mach_x[m] : 60, mach_y[m] ? mach_y[m] : 16, 16); }
 static void draw_band(const uint8_t *p, int y)
 {
     int i, n = 0, nm = 0, x, w, ends, active = V[scope_v].s1 != E_IDLE;
@@ -881,8 +946,10 @@ static void draw_band(const uint8_t *p, int y)
         int m = i < n ? vis[i] : mod[i - n];
         int sel = m == G.mach, isnew = (m == G.new_mach && G.now - G.new_t0 < 3000u) || m == story_need_mach();
         int ec = sel ? C_YEL : isnew && blink(4) ? C_WHT : i < n ? C_DGRY : C_LAV;
+        int hop = active && i < n && (G.fr / 6u) % (uint32_t)n == (uint32_t)i ? -1 : 0;   /* der Ton hüpft durch die Kette */
         if (i == n && nm) { rect(x + 1, y + 2, 1, 9, C_DGRY); x += 4; }
-        round_box(x, y, w, 13, sel ? C_PLUM : C_NAVY, ec);
+        mach_x[m] = x + w / 2; mach_y[m] = y + 6;
+        round_box(x, y + hop, w, 13, sel ? C_PLUM : C_NAVY, ec);
         if (m == M_VCA || m == M_ENV1) {   /* das Tor geht mit dem Ton auf und wieder zu */
             float lv = V[scope_v].e1 * (m == M_VCA ? (float)p[P_VOL] * (1.0f / 127.0f) : 1.0f);
             int hh = (int)(lv * 11.0f + 0.5f);
@@ -890,8 +957,8 @@ static void draw_band(const uint8_t *p, int y)
             if (hh > 11) hh = 11;
             if (hh) rect(x + 1, y + 12 - hh, w - 2, hh, C_DGRN);
         }
-        icon(m == M_OSC1 && p[P_DRONE] ? IC_KLOPF : MACH[m].ic, 11, 9, x + 1, y + 2, sel ? C_WHT : C_LGRY);
-        if (m == M_ENV2) text(x + 8, y + 5, "2", C_YEL, 1);
+        icon(m == M_OSC1 && p[P_DRONE] ? IC_KLOPF : MACH[m].ic, 11, 9, x + 1, y + 2 + hop, sel ? C_WHT : C_LGRY);
+        if (m == M_ENV2) text(x + 8, y + 5 + hop, "2", C_YEL, 1);
         if (active && i < n && (G.fr / 4u) % (uint32_t)n == (uint32_t)i) px(x + w / 2, y + 12, C_GRN);   /* der Ton läuft durch */
         x += w;
     }
@@ -1130,7 +1197,7 @@ static void steps_input(void)
         int wi = white_index(k), bi = black_index(k);
         if (G.kpress >> k & 1u) {
             if (wi >= 0) { G.held_step = wi; G.step_edited = 0; }
-            else if (bi >= 0 && bi < NTR) { G.track = bi; sfx(SFX_BLIP, 72 + bi * 2); scope_v = (uint8_t)bi; seq_fx_from = (uint8_t)bi; }
+            else if (bi >= 0 && bi < NTR) { G.track = bi; blip(bi); scope_v = (uint8_t)bi; seq_fx_from = (uint8_t)bi; }
         }
         if (G.krel >> k & 1u && wi >= 0 && wi == G.held_step) {
             if (!G.step_edited) {
@@ -1272,17 +1339,67 @@ static void draw_factory(int x, int y)
         }
     }
 }
+/* kleine Helfer für Bewegung */
+static int bob(uint32_t speed, int amp) { return (int)(sin1((float)G.fr * (float)speed * 0.001f) * (float)amp); }
+static int shake(void)                  /* nein: kurz hin und her */
+{
+    uint32_t t = G.now - G.shake_t;
+    return t < 400u ? (int)(sin1((float)t * 0.012f) * 3.0f * (float)(400u - t) / 400.0f) : 0;
+}
+static void cloud(int x, int y)
+{
+    rect(x + 3, y, 9, 4, C_WHT);
+    rect(x, y + 2, 18, 5, C_WHT);
+    rect(x + 11, y - 1, 5, 4, C_WHT);
+    rect(x + 1, y + 6, 16, 1, C_LGRY);
+}
 static void draw_title(void)
 {
-    int i;
-    rect(0, 0, GW, GH, C_NAVY);
-    for (i = 0; i < 30; i++) px((int)((uint32_t)i * 37u % 120u), (int)((uint32_t)i * 23u % 60u), C_LAV);
-    rect(0, 90, GW, 30, C_DGRN);
-    draw_factory(14, 56);
-    spr2(&(sprite_t){16, 22, (G.fr / 30u) & 1 ? VOGL0 : VOGL2}, 70, 46);
-    text_sh(9, 8, "TON", C_YEL, C_PLUM, 3);
-    text_sh(9, 32, "FABRIK", C_ORG, C_PLUM, 2);
-    if ((G.fr / 20u) & 1u) text_c(60, 106, "SEL DRÜCKEN", C_WHT, 1);
+    static const char T1[] = "TON", T2[] = "FABRIK";
+    int i, peck = (G.fr % 72u) < 10u;
+    /* Himmel, Sonne mit Strahlen, ziehende Wolken, Wiese */
+    rect(0, 0, GW, 80, C_BLU);
+    rect(0, 64, GW, 16, C_LAV);
+    {
+        float a0 = (float)G.fr * 0.002f;
+        for (i = 0; i < 8; i++) {
+            float a = a0 + (float)i * 0.125f;
+            line(102 + (int)(sin1(a) * 11.0f), 18 - (int)(sin1(a + 0.25f) * 11.0f),
+                 102 + (int)(sin1(a) * 15.0f), 18 - (int)(sin1(a + 0.25f) * 15.0f), C_YEL);
+        }
+        for (i = -7; i <= 7; i++) { int w = 0; while (i * i + w * w <= 49) w++; rect(102 - w + 1, 18 + i, 2 * w - 1, 1, i < -3 ? C_YEL : C_ORG); }
+        px(100, 16, C_BRN); px(104, 16, C_BRN); line(99, 20, 105, 20, C_BRN);   /* die Sonne lächelt */
+    }
+    cloud((int)((G.fr / 4u) % 170u) - 30, 44);
+    cloud((int)((G.fr / 6u + 90u) % 170u) - 30, 58);
+    rect(0, 80, GW, 40, C_GRN);
+    for (i = 0; i < GW; i += 7) px(i + (int)((i * 13) % 5), 84 + (i * 7) % 20, C_DGRN);
+    draw_factory(6, 62);
+    /* Herr Vogl klopft an seinen Pfosten: TOK! */
+    rect(108, 74, 5, 26, C_BRN);
+    rect(108, 74, 5, 1, C_ORG);
+    spr2(&SPR_VOGL[peck ? VG_TALK : (G.now % 2600u < 140u ? VG_BLINK : VG_IDLE)], 74 + (peck ? 3 : 0), 56);
+    if ((G.fr % 72u) < 30u) {
+        int k = (int)(G.fr % 72u);
+        text(96 - k / 4, 66 - k / 3, "TOK", k < 20 ? C_WHT : C_LGRY, 1);
+    }
+    /* der Name: die Buchstaben schaukeln wie eine Welle */
+    for (i = 0; i < 3; i++) {
+        char c[2] = {T1[i], 0};
+        int dy = (int)(sin1((float)G.fr * 0.02f + (float)i * 0.15f) * 3.0f);
+        text_sh(6 + i * 18, 6 + dy, c, C_YEL, C_PLUM, 3);
+    }
+    for (i = 0; i < 6; i++) {
+        char c[2] = {T2[i], 0};
+        int dy = (int)(sin1((float)G.fr * 0.02f + (float)i * 0.12f + 0.4f) * 2.0f);
+        text_sh(6 + i * 12, 30 + dy, c, C_ORG, C_PLUM, 2);
+    }
+    /* der Knopf */
+    {
+        int y = 104 + bob(40, 1);
+        round_box(22, y, 76, 13, C_WHT, C_NAVY);
+        text_c(60, y + 3, "SEL DRÜCKEN", (G.fr / 20u) & 1u ? C_NAVY : C_PLUM, 1);
+    }
 }
 static const uint8_t SLOT_ICON[3] = {CL_KATZ, CL_HUND_, CL_FROS};
 static void draw_slots(void)
@@ -1294,12 +1411,13 @@ static void draw_slots(void)
         int y = 14 + i * 32, sel = i == G.cur;
         char b[24];
         round_box(4, y, 112, 28, sel ? C_PLUM : C_BLK, sel ? C_YEL : C_DGRY);
-        client_icon(SLOT_ICON[i], 8, y + 2, 1);
+        client_icon(SLOT_ICON[i], 8, y + 2 + (sel ? -(int)(fabsf_(sin1((float)G.fr * 0.03f)) * 3.0f) : 0), 1);   /* hüpft */
         if (dev_mode && i == DEV_SLOT) {
             text(38, y + 5, "ENTWICKLER", C_ORG, 1);
             text(38, y + 15, "ALLES OFFEN", C_LGRY, 1);
         } else if (!SL[i].used) {
             text(38, y + 10, "NEU", sel ? C_WHT : C_LGRY, 1);
+            if (sel && (G.fr / 6u) % 4u == 0u) { px(58, y + 8, C_YEL); px(60, y + 6, C_WHT); }
         } else {
             put_int(put_str(b, "KAPITEL "), SL[i].ch_done < NCH ? SL[i].ch_done + 1 : NCH);
             text(38, y + 5, b, C_WHT, 1);
@@ -1319,10 +1437,13 @@ static void draw_menu(void)
     draw_top("TONFABRIK", C_YEL);
     client_icon(SLOT_ICON[G.slot], GW - 14, 0, 0);
     for (i = 0; i < 4; i++) {
-        int y = 14 + i * 25, sel = i == G.cur, open = CUR.ch_done >= MENU[i].need;
-        round_box(8, y, 104, 21, sel ? C_PLUM : C_BLK, sel ? C_YEL : C_DGRY);
-        icon(open ? MENU[i].ic : IC_LOCK, 11, 9, 14, y + 6, open ? C_WHT : C_DGRY);
-        text(30, y + 7, MENU[i].name, open ? C_WHT : C_DGRY, 1);
+        int sel = i == G.cur, open = CUR.ch_done >= MENU[i].need;
+        int y = 14 + i * 25, x = 8 + (sel ? shake() : 0);
+        round_box(x, y, 104, 21, sel ? C_PLUM : C_BLK, sel ? C_YEL : C_DGRY);
+        icon(open ? MENU[i].ic : IC_LOCK, 11, 9, x + 6, y + 6 + (sel && open ? -(int)(fabsf_(sin1((float)G.fr * 0.03f)) * 3.0f) : 0),
+             open ? C_WHT : C_DGRY);
+        text(x + 22, y + 7, MENU[i].name, open ? C_WHT : C_DGRY, 1);
+        if (sel) text(x + 94 + bob(60, 1), y + 7, T_LEFT, C_YEL, 1);
     }
     if (CUR.ch_done < MENU[G.cur].need) {
         char b[32];
@@ -1337,7 +1458,8 @@ static void draw_map(void)
     rect(0, 0, GW, GH, C_BLK);
     draw_top("DIE FABRIKHALLEN", C_YEL);
     for (i = 0; i < NCH; i++) {
-        int x = 2 + (i % 4) * 29, y = 12 + (i / 4) * 30, sel = i == G.cur, open = i <= CUR.ch_done, mx;
+        int sel = i == G.cur, open = i <= CUR.ch_done, mx;
+        int x = 2 + (i % 4) * 29 + (sel ? shake() : 0), y = 12 + (i / 4) * 30 - (sel && open ? (int)((G.fr / 12u) & 1u) : 0);
         int st = ch_stars(&CUR, i + 1, &mx);
         round_box(x, y, 27, 27, sel ? C_PLUM : open ? C_NAVY : C_BLK, sel ? C_YEL : open ? C_LAV : C_DGRY);
         put_int(b, i + 1);
@@ -1398,35 +1520,63 @@ static void draw_call(void)
     const job_t *j = &JOBS[G.job];
     rect(0, 0, GW, GH, C_NAVY);
     if (G.call_phase == 0) {
-        int sh = (G.fr / 3u) & 1u ? 1 : -1;
+        int i, sh = G.ringing ? ((G.fr / 2u) & 1u ? 2 : -2) : 0;
         draw_top(G.free ? "NEUER AUFTRAG" : "AUFTRAG", C_YEL);
-        client_icon(CL_TELE, 48 + sh, 30, 1);
-        if ((G.fr / 15u) & 1u) text_c(60, 62, "RING RING!", C_WHT, 2);
-        if ((G.fr / 15u) & 1u) text_c(60, 100, "SEL = ABNEHMEN", C_YEL, 1);
+        for (i = 0; i < 3; i++) {            /* Klingelwellen um das Telefon */
+            int r = (int)((G.fr * 2u + (uint32_t)i * 24u) % 72u) / 2 + 14, a;
+            if (!G.ringing) break;
+            for (a = 0; a < 48; a++) {
+                float f = (float)a / 48.0f;
+                if ((a / 4) & 1) continue;
+                px(60 + (int)(sin1(f) * (float)r), 42 - (int)(sin1(f + 0.25f) * (float)r * 0.8f), r < 30 ? C_LAV : C_PLUM);
+            }
+        }
+        client_icon(CL_TELE, 48 + sh, 30 - (G.ringing ? (int)((G.fr / 3u) & 1u) : 0), 1);
+        if (G.ringing) {
+            static const char RR[] = "RING RING!";
+            for (i = 0; RR[i]; i++) {
+                char c[2] = {RR[i], 0};
+                text(30 + i * 6, 70 - (int)(fabsf_(sin1((float)G.fr * 0.04f + (float)i * 0.08f)) * 4.0f), c, C_WHT, 1);
+            }
+        }
+        round_box(17, 96 + bob(40, 1), 86, 13, C_WHT, C_NAVY);
+        text_c(60, 99 + bob(40, 1), "SEL: ABNEHMEN", C_NAVY, 1);
     } else {
+        uint32_t t = G.now - G.call_t0;
+        int dy = t < 400u ? (int)((400u - t) / 25u) * ((t / 80u) & 1u ? 1 : -1) / 2 : 0;   /* springt herein */
         draw_top(j->who, C_YEL);
-        client_icon(j->client, 48, 14, 1);
+        client_icon(j->client, 48, 20 + dy, 1);
         if (G.dlg_on) draw_dialog(52);
     }
 }
 static void draw_bigstar(int cx, int cy, int on, int pop)
 {
     int s = pop ? 4 : 3;
-    text(cx - 3 * s + (on ? 0 : 0), cy - 3 * s, T_STAR, on ? C_YEL : C_DGRY, s);
+    text(cx - 3 * s + 1, cy - 3 * s + 1, T_STAR, on ? C_ORG : C_NAVY, s);   /* Schatten */
+    text(cx - 3 * s, cy - 3 * s, T_STAR, on ? C_YEL : C_DGRY, s);
 }
 static void draw_result(void)
 {
     const job_t *j = &JOBS[G.job];
     int i, t = (int)(G.now - G.res_t0);
     rect(0, 0, GW, GH, C_NAVY);
+    for (i = 0; i < 14; i++)            /* Glitzerhimmel */
+        if (((G.fr / 10u) + (uint32_t)i) % 5u == 0u) px((int)((uint32_t)i * 47u % 118u) + 1, 12 + (int)((uint32_t)i * 29u % 50u), C_LAV);
     draw_top(j->kind == JK_GAME ? "GESCHAFFT!" : "GELIEFERT!", C_YEL);
-    if (j->kind != JK_GAME) client_icon(j->client, 4, 14, 1);
+    if (j->kind != JK_GAME)             /* die Kundschaft freut sich und hüpft */
+        client_icon(j->client, 4, 16 - (G.last_stars ? (int)(fabsf_(sin1((float)G.fr * 0.03f)) * 5.0f) : 0), 1);
     for (i = 0; i < 3; i++) {
-        int on = i < G.last_stars && t > 400 + i * 400;
-        draw_bigstar(48 + i * 26 + (j->kind == JK_GAME ? -10 : 0), 26, on, on && t < 400 + i * 400 + 150);
+        int t0 = 400 + i * 400, on = i < G.last_stars && t > t0, cx = 48 + i * 26 + (j->kind == JK_GAME ? -10 : 0);
+        int dy = on && t < t0 + 200 ? -(t0 + 200 - t) / 12 : 0;   /* fällt von oben herein */
+        draw_bigstar(cx, 30 + dy, on, on && t < t0 + 260);
+        if (on && !(G.res_fx >> i & 1u)) { G.res_fx |= (uint8_t)(1u << i); burst(cx, 30, 14); }
     }
+    if (G.last_stars == 3 && t > 1700 && !(G.res_fx & 8u)) { G.res_fx |= 8u; confetti(40); }
     if (G.dlg_on) draw_dialog(52);
-    else if ((G.fr / 15u) & 1u) text_c(60, 108, "SEL = WEITER", C_YEL, 1);
+    else {
+        round_box(26, 100 + bob(40, 1), 68, 13, C_WHT, C_NAVY);
+        text_c(60, 103 + bob(40, 1), "SEL: WEITER", C_NAVY, 1);
+    }
 }
 
 /* ------------------------------------------------------------------ Minispiele --- */
@@ -1450,9 +1600,10 @@ static void game_finish(void)
         save_mask |= (uint8_t)(1u << G.slot);
     }
     G.res_t0 = G.now;
+    G.res_fx = 0;
     go(SC_RESULT);
-    if (st) { say(JOBS[G.job].thanks, 0, 1); sfx(SFX_STAR, 84); }
-    else { say("DAS WAR KNAPP. KOMM, NOCH EINMAL!", 0, 0); sfx(SFX_BAD, 60); }
+    if (st) { say(JOBS[G.job].thanks, 0, 1); jingle(JG_STAR1 + st - 1); }
+    else { say("DAS WAR KNAPP. KOMM, NOCH EINMAL!", 0, 3); jingle(JG_BAD); }
 }
 static void game_input(void)
 {
@@ -1479,7 +1630,7 @@ static void game_input(void)
             if (G.bpress >> FAB_B_PLAY & 1u) { G.g_phase = 0; G.g_t0 = G.now; G.g_pos = 0; G.g_len = 1; }
             if (up || dn) {
                 int right = (G.g_b > G.g_a) == (up != 0);
-                if (right) { G.g_ok++; sfx(SFX_STAR, 84); } else { G.g_bad++; sfx(SFX_BAD, 60); }
+                if (right) { G.g_ok++; jingle(JG_OK); } else { G.g_bad++; jingle(JG_BAD); }
                 G.g_sel = right;
                 G.g_phase = 2;
                 G.g_t0 = G.now;
@@ -1501,11 +1652,11 @@ static void game_input(void)
             G.g_phase = 1;
         } else if (G.g_phase == 1) {
             int d = G.enc[FAB_E_SELECT] + G.enc[FAB_E_K1];
-            if (d) { G.g_sel = (G.g_sel + (d > 0 ? 1 : -1) + 5) % 5; sfx(SFX_BLIP, 76 + G.g_sel * 2); }
+            if (d) { G.g_sel = (G.g_sel + (d > 0 ? 1 : -1) + 5) % 5; blip(G.g_sel); }
             if (G.bpress >> FAB_B_PLAY & 1u) { g_tone(60, G.g_a); G.tgt_off_at = G.now + 900u; }
             if (G.bpress >> FAB_B_SEL & 1u) {
                 int right = G.g_sel == G.g_a;
-                if (right) { G.g_ok++; sfx(SFX_STAR, 84); } else { G.g_bad++; sfx(SFX_BAD, 60); }
+                if (right) { G.g_ok++; jingle(JG_OK); } else { G.g_bad++; jingle(JG_BAD); }
                 G.g_b = right;
                 G.g_phase = 2;
                 G.g_t0 = G.now;
@@ -1532,13 +1683,13 @@ static void game_input(void)
                     g_tone(53 + k, W_TRI);
                     if (wi == G.g_seq[G.g_pos]) {
                         if (++G.g_pos >= G.g_len) {
-                            sfx(SFX_STAR, 84);
+                            jingle(JG_OK);
                             G.g_len++;
                             G.g_phase = 3; G.g_t0 = G.now; G.g_b = 1;
                             if (G.g_len > 8) { G.g_len = 8; game_finish(); return; }
                         }
                     } else {
-                        sfx(SFX_BAD, 60);
+                        jingle(JG_BAD);
                         G.g_phase = 3; G.g_t0 = G.now; G.g_b = 0;
                     }
                     break;
@@ -1562,27 +1713,32 @@ static void draw_game(void)
     case G_HOCHTIEF: {
         uint32_t t = G.now - G.g_t0;
         int a = G.g_phase == 0 && t < 600u, bb = G.g_phase == 0 && t >= 700u;
-        text(28, 34, T_NOTE, a ? C_WHT : C_DGRY, 3);
-        text(70, 34, T_NOTE, bb ? C_WHT : C_DGRY, 3);
+        text(28, 34 - (a ? (int)((G.fr / 4u) & 1u) * 2 : 0), T_NOTE, a ? C_WHT : C_DGRY, 3);   /* die klingende Note hüpft */
+        text(70, 34 - (bb ? (int)((G.fr / 4u) & 1u) * 2 : 0), T_NOTE, bb ? C_WHT : C_DGRY, 3);
         text(46, 34, T_RIGHT, C_DGRY, 2);
         if (G.g_phase == 1) {
             text_c(60, 64, "DER ZWEITE TON IST...", C_WHT, 1);
             text(4, 80, "OCT-", C_BLU, 1); text(4, 90, "TIEFER", C_BLU, 1);
             text(84, 80, "OCT+", C_ORG, 1); text(80, 90, "HÖHER", C_ORG, 1);
             text_c(60, 108, T_PLAY " = NOCHMAL", C_DGRY, 1);
-        } else if (G.g_phase == 2)
-            text_c(60, 72, G.g_sel ? "RICHTIG!" : "OH NEIN!", G.g_sel ? C_GRN : C_RED, 2);
+        } else if (G.g_phase == 2) {
+            face(60, 80 - (G.g_sel ? (int)(fabsf_(sin1((float)G.fr * 0.05f)) * 3.0f) : 0), 12, G.g_sel);
+            text_c(60, 100, G.g_sel ? "RICHTIG!" : "OH, SCHADE!", G.g_sel ? C_GRN : C_LGRY, 1);
+        }
         else text_c(60, 72, "HÖR GUT ZU...", C_LGRY, 1);
         break;
     }
     case G_WELLEN:
         for (i = 0; i < 5; i++) {
             int x = 4 + i * 23, sel = i == G.g_sel;
-            round_box(x, 40, 21, 21, sel ? C_PLUM : C_NAVY, sel ? C_YEL : C_DGRY);
-            mini_wave(i, x + 6, 48, sel ? C_WHT : C_LGRY);
+            int dy = sel ? -(int)((G.fr / 10u) & 1u) : 0;
+            round_box(x, 40 + dy, 21, 21, sel ? C_PLUM : C_NAVY, sel ? C_YEL : C_DGRY);
+            mini_wave(i, x + 6, 48 + dy, sel ? C_WHT : C_LGRY);
         }
-        if (G.g_phase == 2) text_c(60, 72, G.g_b ? "RICHTIG!" : "OH NEIN!", G.g_b ? C_GRN : C_RED, 2);
-        else {
+        if (G.g_phase == 2) {
+            face(60, 80 - (G.g_b ? (int)(fabsf_(sin1((float)G.fr * 0.05f)) * 3.0f) : 0), 12, G.g_b);
+            text_c(60, 100, G.g_b ? "RICHTIG!" : "OH, SCHADE!", G.g_b ? C_GRN : C_LGRY, 1);
+        } else {
             static const char *const WN[5] = {"SINUS", "DREIECK", "SÄGE", "RECHTECK", "RAUSCHEN"};
             text_c(60, 68, WN[G.g_sel], C_WHT, 1);
             text_c(60, 92, "SELECT DREHEN, SEL", C_DGRY, 1);
@@ -1610,18 +1766,19 @@ static void draw_end(void)
     rect(0, 0, GW, GH, C_PEACH);
     frame(2, 2, GW - 4, GH - 4, C_BRN);
     frame(4, 4, GW - 8, GH - 8, C_ORG);
-    text_c(60, 10, "URKUNDE", C_BRN, 2);
+    text_c(60, 10 + bob(50, 1), "URKUNDE", C_BRN, 2);
     text_c(60, 30, "MEISTERIN ODER", C_BLK, 1);
     text_c(60, 39, "MEISTER DER", C_BLK, 1);
     text_c(60, 48, "TONFABRIK", C_PLUM, 2);
-    client_icon(SLOT_ICON[G.slot], 20, 70, 1);
-    spr(&SPR_VOGL[(G.fr / 20u) & 1 ? 2 : 0], 80, 72, 1);
-    for (i = 0; i < 3; i++) text(48 + i * 9, 76, T_STAR, C_ORG, 1);
+    client_icon(SLOT_ICON[G.slot], 10, 74 - (int)(fabsf_(sin1((float)G.fr * 0.03f + 0.3f)) * 6.0f), 1);
+    spr2(&SPR_VOGL[(G.fr / 16u) & 1u ? VG_HAPPY : VG_TALK], 82, 66 - (int)(fabsf_(sin1((float)G.fr * 0.03f)) * 6.0f));
+    for (i = 0; i < 3; i++) text(44 + i * 11, 80 - (int)(fabsf_(sin1((float)G.fr * 0.04f + (float)i * 0.1f)) * 3.0f), T_STAR, C_ORG, 1);
     {
         char b[24];
         put_int(put_str(b, T_STAR " "), slot_stars(&CUR));
-        text_c(60, 104, b, C_BRN, 1);
+        text_c(56, 104, b, C_BRN, 1);
     }
+    if (G.now - G.conf_t > 1500u) { G.conf_t = G.now; confetti(12); }   /* es regnet Konfetti */
 }
 
 /* ------------------------------------------------------------------ Eingabe je Bildschirm --- */
@@ -1657,7 +1814,7 @@ static void deliver(void)
     G.worst = w;
     G.tries++;
     if (!st) {
-        sfx(SFX_BAD, 55);
+        jingle(JG_BAD);
         if (!G.free || G.diff == D_LEICHT)
             say(j->kind == JK_BEAT ? "DAS PASST NOCH NICHT. SCHAU NOCHMAL GENAU HIN!" : hint_for(w), 0, 0);
         else
@@ -1672,10 +1829,11 @@ static void deliver(void)
     syn_alloff();
     seq_play = 0;
     G.res_t0 = G.now;
+    G.res_fx = 0;
     go(SC_RESULT);
     say(j->thanks, 1 + j->client, 0);
     G.dlg_who = 1 + j->client;
-    sfx(SFX_STAR, 84);
+    jingle(JG_STAR1 + st - 1);
 }
 static void free_next(void)
 {
@@ -1730,7 +1888,8 @@ static void input_work(void)
         const op_t *o = &CHAPTERS[G.ch - 1][G.pc];
         if (G.bpress >> FAB_B_SEL & 1u && !G.story_seq && bw != FAB_B_SEL) G.view ^= 1;
         if (story_wait_done(o)) {
-            sfx(SFX_STAR, 88);
+            jingle(JG_OK);
+            burst(60, 79, 8);
             G.pc++;
             story_next();
         }
@@ -1807,17 +1966,17 @@ static void input_screen(void)
     int ok = G.bpress >> FAB_B_SEL & 1u, back = G.bpress >> FAB_B_HOME & 1u;
     switch (G.screen) {
     case SC_TITLE:
-        if (ok || G.kpress) { go(SC_SLOTS); sfx(SFX_STAR, 84); }
+        if (ok || G.kpress) { go(SC_SLOTS); jingle(JG_HELLO); }
         break;
     case SC_SLOTS:
-        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + FAB_NSLOTS) % FAB_NSLOTS; sfx(SFX_BLIP, 76 + G.cur * 3); }
+        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + FAB_NSLOTS) % FAB_NSLOTS; blip(G.cur); }
         if (back) go(SC_TITLE);
         if (G.btn >> FAB_B_SAVE & 1u && G.now - G.bdown_at[FAB_B_SAVE] > 3000u && SL[G.cur].used) {
             slot_t *s = &SL[G.cur];
             int i;
             for (i = 0; i < (int)sizeof *s; i++) ((uint8_t *)s)[i] = 0;
             save_mask |= (uint8_t)(1u << G.cur);
-            sfx(SFX_BAD, 50);
+            jingle(JG_BAD);
             G.bdown_at[FAB_B_SAVE] = G.now;
         }
         if (ok) {
@@ -1838,51 +1997,59 @@ static void input_screen(void)
                 if (DEV) CUR.ch_done = NCH;
                 go(SC_MENU);
             }
-            sfx(SFX_STAR, 88);
+            jingle(JG_YAY);
         }
         break;
     case SC_MENU:
-        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 4) % 4; sfx(SFX_BLIP, 76 + G.cur * 3); }
+        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 4) % 4; blip(G.cur); }
         if (back) { go(SC_SLOTS); G.cur = G.slot; }
         if (ok) {
-            if (CUR.ch_done < MENU[G.cur].need) { sfx(SFX_BAD, 50); break; }
+            if (CUR.ch_done < MENU[G.cur].need) { jingle(JG_BAD); G.shake_t = G.now; break; }
             switch (G.cur) {
             case 0: go(SC_MAP); G.cur = CUR.ch_done < NCH ? CUR.ch_done : NCH - 1; break;
             case 1: go(SC_DIFF); G.cur = CUR.diff; break;
             case 2: go(SC_GAMES); break;
             default: live_enter(); break;
             }
-            sfx(SFX_BLIP, 88);
+            sfx(SFX_BLOP, 79);
         }
         break;
     case SC_MAP:
-        if (dsel) { G.cur = (G.cur + dsel + NCH * 4) % NCH; sfx(SFX_BLIP, 70 + G.cur); }
+        if (dsel) { G.cur = (G.cur + dsel + NCH * 4) % NCH; blip(G.cur); }
         if (G.enc[FAB_E_ALGO]) G.cur = (G.cur + (G.enc[FAB_E_ALGO] > 0 ? 4 : -4) + NCH * 4) % NCH;
         if (back) { go(SC_MENU); }
         if (ok) {
-            if (G.cur <= CUR.ch_done) { sfx(SFX_STAR, 84); story_begin(G.cur + 1); }
-            else sfx(SFX_BAD, 50);
+            if (G.cur <= CUR.ch_done) { jingle(JG_YAY); story_begin(G.cur + 1); }
+            else { jingle(JG_BAD); G.shake_t = G.now; }
         }
         break;
     case SC_DIFF:
-        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 3) % 3; sfx(SFX_BLIP, 76 + G.cur * 3); }
+        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 3) % 3; blip(G.cur); }
         if (back) { go(SC_MENU); G.cur = 1; }
         if (ok) { G.diff = G.cur; CUR.diff = (uint8_t)G.cur; G.job = -1; free_next(); }
         break;
     case SC_GAMES: {
         static const int J[3] = {J_HOCHTIEF, J_WELLEN, J_NACHSPIEL};
-        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 3) % 3; sfx(SFX_BLIP, 76 + G.cur * 3); }
+        if (dsel) { G.cur = (G.cur + (dsel > 0 ? 1 : -1) + 3) % 3; blip(G.cur); }
         if (back) { go(SC_MENU); G.cur = 2; }
         if (ok) {
             if (CUR.ch_done >= JOBS[J[G.cur]].ch) { G.in_story = 0; G.free = 0; job_start(J[G.cur]); }
-            else sfx(SFX_BAD, 50);
+            else { jingle(JG_BAD); G.shake_t = G.now; }
         }
         break;
     }
     case SC_CALL:
         if (G.call_phase == 0) {
-            if (ok || G.now - G.call_t0 > 6000u) {
+            int want = (G.now - G.call_t0) % 1600u < 900u;   /* rrring ... rrring */
+            if (want != G.ringing) {
+                if (want) sfx(SFX_RING, 81); else syn_off(V_SFX);
+                G.ringing = want;
+            }
+            if (ok || G.now - G.call_t0 > 9000u) {
                 syn_off(V_SFX);
+                G.ringing = 0;
+                jingle(JG_HELLO);
+                G.call_t0 = G.now;
                 G.call_phase = 1;
                 say(JOBS[G.job].call, 1 + JOBS[G.job].client, 0);
             }
@@ -2061,6 +2228,7 @@ static void render(void)
     case SC_GAMES: draw_games_menu(); break;
     default: draw_end(); break;
     }
+    parts_draw(G.fr);
     if (G.msg_t && G.now - G.msg_t < 1500u) {
         hcut(50, 20);
         round_box(10, 50, 100, 20, C_GRN, C_WHT);
